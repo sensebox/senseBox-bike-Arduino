@@ -16,6 +16,10 @@
 
 Adafruit_SSD1306 SBDisplay::display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 QRCode SBDisplay::qrcode;
+bool SBDisplay::displayFound = false;
+int SBDisplay::missingRowCount = 0;
+int SBDisplay::missingScrollOffset = 0;
+unsigned long SBDisplay::lastScrollMillis = 0;
 
 float batteryCharge = 0;
 
@@ -55,13 +59,23 @@ void SBDisplay::bicycleAnimationTask(void *pvParameter)
 
 void SBDisplay::begin()
 {
-  if(!display.begin(SSD1306_SWITCHCAPVCC, 0x3D)) {
+  // display.begin() only fails if the frame buffer can't be allocated, it
+  // does not check whether a display is connected. Probe the I2C address too.
+  bool initialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3D);
+  Wire.beginTransmission(0x3D);
+  displayFound = initialized && Wire.endTransmission() == 0;
+  if (!displayFound) {
     Serial.println(F("could not find a valid SSD1306 display, check wiring!"));
   }
   display.setRotation(2);
   display.display();
   delay(100);
   display.clearDisplay();
+}
+
+bool SBDisplay::isPresent()
+{
+  return displayFound;
 }
 
 void SBDisplay::drawProgressbar(int x, int y, int width, int height, int progress)
@@ -207,29 +221,57 @@ void SBDisplay::showConnectionScreen()
   const char *missingModules[] = {
       BLEModule::isPresent() ? nullptr : "no Bluetooth",
       BatterySensor::isPresent() ? nullptr : "no Battery Sensor",
-      TempHumiditySensor::isPresent() ? nullptr : "no Temp/Humid Sensor",
+      TempHumiditySensor::isPresent() ? nullptr : "no Temp/Hum. Sensor",
       DustSensor::isPresent() ? nullptr : "no Dust Sensor",
-      DistanceSensor::isPresent() ? nullptr : "no Distance Sensor",
-      AccelerationSensor::isPresent() ? nullptr : "no Acceler. Sensor"};
+      DistanceSensor::isPresent() ? nullptr : "no Dist. Sensor",
+      AccelerationSensor::isPresent() ? nullptr : "no Acc. Sensor"};
+  const int numModules = sizeof(missingModules) / sizeof(missingModules[0]);
 
-  int listCursorY = 36;
-  for (const char *missingSensor : missingModules)
+  // One row per missing module
+  const char *rows[numModules];
+  int rowCount = 0;
+  for (const char *missingModule : missingModules)
   {
-    if (missingSensor == nullptr)
+    if (missingModule != nullptr)
     {
-      continue;
+      rows[rowCount++] = missingModule;
     }
-    if (listCursorY > SCREEN_HEIGHT - 8)
-    {
-      break;
-    }
-    display.setCursor(0, listCursorY);
-    display.println(missingSensor);
-    listCursorY += 8;
+  }
+
+  missingRowCount = rowCount;
+  int maxOffset = rowCount > MISSING_VISIBLE_ROWS ? rowCount - MISSING_VISIBLE_ROWS : 0;
+  if (missingScrollOffset > maxOffset)
+  {
+    missingScrollOffset = 0;
+  }
+
+  const int lineHeight = 8;
+  for (int i = 0; i < MISSING_VISIBLE_ROWS && missingScrollOffset + i < rowCount; i++)
+  {
+    display.setCursor(0, 40 + i * lineHeight);
+    display.println(rows[missingScrollOffset + i]);
   }
 
   drawBattery(SCREEN_WIDTH - 20, 0, 16, 4);
   display.display();
+}
+
+void SBDisplay::updateScroll()
+{
+  // Nothing to scroll if the missing list fits into the visible rows
+  if (missingRowCount <= MISSING_VISIBLE_ROWS)
+  {
+    return;
+  }
+  unsigned long now = millis();
+  if (now - lastScrollMillis < SCROLL_INTERVAL_MS)
+  {
+    return;
+  }
+  lastScrollMillis = now;
+  // Move down one row at a time, start over at the top after the last row
+  missingScrollOffset = (missingScrollOffset + 1) % (missingRowCount - MISSING_VISIBLE_ROWS + 1);
+  showConnectionScreen();
 }
 
 void SBDisplay::drawQrCode(const char *qrStr, const char *lines[])

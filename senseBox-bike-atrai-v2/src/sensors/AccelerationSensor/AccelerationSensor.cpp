@@ -13,10 +13,23 @@ static bool sensorFound = false;
 
 void AccelerationSensor::initSensor()
 {
+  Wire1.begin();
+
   for (int attempt = 1; attempt <= MAX_INIT_ATTEMPTS && activeSensor == NONE; attempt++)
   {
+    // All supported IMUs live at 0x68. Check that something acknowledges
+    // there first: the ICM42670P library's I2C read loops forever when the
+    // device does not answer, which would hang the startup.
+    Wire1.beginTransmission(0x68);
+    bool devicePresent = Wire1.endTransmission() == 0;
+
+    if (!devicePresent)
+    {
+      Serial.println("No device at I2C address 0x68");
+      delay(1000);
+    }
     // Try initializing MPU6050 first
-    if (mpu.begin(0x68, &Wire1))
+    else if (mpu.begin(0x68, &Wire1))
     {
       Serial.println("MPU6050 Found!");
       mpu.setAccelerometerRange(MPU6050_RANGE_8_G);

@@ -29,6 +29,28 @@ LED led(1, 1);
 unsigned long previousMillis = 0;
 const long interval = 3000;
 
+// Glow green and flash one color per missing module
+void showStatusOnLED()
+{
+    uint32_t flashes[LED::MAX_STATUS_FLASHES];
+    uint8_t count = 0;
+
+    if (!BLEModule::isPresent())
+        flashes[count++] = LED::COLOR_BLUE;
+    if (!DustSensor::isPresent())
+        flashes[count++] = LED::COLOR_PURPLE;
+    if (!DistanceSensor::isPresent())
+        flashes[count++] = LED::COLOR_YELLOW;
+    if (!TempHumiditySensor::isPresent())
+        flashes[count++] = LED::COLOR_ORANGE;
+    if (!AccelerationSensor::isPresent())
+        flashes[count++] = LED::COLOR_RED;
+    if (!SBDisplay::isPresent())
+        flashes[count++] = LED::COLOR_WHITE;
+
+    led.showStatus(flashes, count);
+}
+
 void setup()
 {
     Serial.begin(115200);
@@ -76,9 +98,9 @@ void setup()
 
     display.readBleId();
 
-    led.stopRainbow();
-
     display.showConnectionScreen();
+
+    showStatusOnLED();
 }
 
 void loop()
@@ -108,6 +130,9 @@ void loop()
             display.showConnectionScreen();
         }
     }
+
+    // Scroll the list of missing modules if it doesn't fit on the screen
+    SBDisplay::updateScroll();
 
     // Perform BLE polling
     bleModule.blePoll();
