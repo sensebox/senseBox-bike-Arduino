@@ -7,8 +7,8 @@
 class LED
 {
 public:
-    // Colors used to signal missing modules during normal operation
-    static constexpr uint32_t COLOR_GREEN = 0x00FF00;
+    // Colors used to signal missing modules during normal operation.
+    // Blue is also the steady glow while a BLE device is connected
     static constexpr uint32_t COLOR_BLUE = 0x0000FF;   // no bluetooth module
     static constexpr uint32_t COLOR_PURPLE = 0x8000FF; // no dust sensor
     static constexpr uint32_t COLOR_YELLOW = 0xFFC800; // no distance sensor
@@ -24,9 +24,13 @@ public:
     // Rainbow animation, used while the box is starting up
     void startRainbow();
 
-    // Normal operation: glow green, and every few seconds briefly flash each
-    // of the given colors once (one per missing module)
+    // Normal operation: stay off (or glow blue while connected, see
+    // setConnected), and every few seconds briefly flash each of the given
+    // colors once (one per missing module)
     void showStatus(const uint32_t *flashColors, uint8_t count);
+
+    // Glow blue between the status flashes while a BLE device is connected
+    void setConnected(bool connected);
 
     void off();
 
@@ -43,6 +47,9 @@ private:
     void runRainbow();
     void runStatus();
     void setColor(uint32_t color);
+    // Shows the base color (off or blue) for up to ms, following connection
+    // changes; returns early (false) if the mode changed meanwhile
+    bool holdBaseColor(uint32_t ms);
     // Waits up to ms, returns early (false) if the mode changed meanwhile
     bool waitInMode(Mode mode, uint32_t ms);
     static void LEDTask(void *pvParameters);
@@ -54,6 +61,8 @@ private:
     volatile Mode mode;
     uint32_t flashColors[MAX_STATUS_FLASHES];
     volatile uint8_t flashCount;
+    volatile bool connected;
+    uint8_t rainbowBrightness;
 };
 
 #endif

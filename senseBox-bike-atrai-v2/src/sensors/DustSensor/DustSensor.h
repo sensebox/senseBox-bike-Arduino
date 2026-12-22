@@ -18,7 +18,7 @@ protected:
   void initSensor() override;
   void notifyBLE(float pm1, float pm2_5, float pm4, float pm10);
 
-  static const int MAX_INIT_ATTEMPTS = 7;
+  static const int MAX_INIT_ATTEMPTS = 20;
 };
 
 #endif // DUST_SENSOR_H

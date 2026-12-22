@@ -29,7 +29,7 @@ LED led(1, 1);
 unsigned long previousMillis = 0;
 const long interval = 3000;
 
-// Glow green and flash one color per missing module
+// Flash one color per missing module (LED is off otherwise, or blue while connected)
 void showStatusOnLED()
 {
     uint32_t flashes[LED::MAX_STATUS_FLASHES];
@@ -136,4 +136,7 @@ void loop()
 
     // Perform BLE polling
     bleModule.blePoll();
+
+    // Glow blue while a BLE device is connected
+    led.setConnected(BLEModule::isConnected());
 }
