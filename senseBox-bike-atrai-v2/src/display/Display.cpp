@@ -5,10 +5,21 @@
 #include <Adafruit_SSD1306.h>
 #include <QRCodeGenerator.h>
 #include <Adafruit_MAX1704X.h>
-#include "bicycle_loading_bitmap.h"
+
+#include "../ble/BLEModule.h"
+#include "../sensors/BatterySensor/BatterySensor.h"
+#include "../sensors/TempHumiditySensor/TempHumiditySensor.h"
+#include "../sensors/DustSensor/DustSensor.h"
+#include "../sensors/DistanceSensor/DistanceSensor.h"
+#include "../sensors/AccelerationSensor/AccelerationSensor.h"
+#include "bitmaps.h"
 
 Adafruit_SSD1306 SBDisplay::display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET);
 QRCode SBDisplay::qrcode;
+bool SBDisplay::displayFound = false;
+int SBDisplay::missingRowCount = 0;
+int SBDisplay::missingScrollOffset = 0;
+unsigned long SBDisplay::lastScrollMillis = 0;
 
 float batteryCharge = 0;
 
@@ -21,8 +32,6 @@ String bleId = "";
 
 void SBDisplay::bicycleAnimationTask(void *pvParameter)
 {
-  int dsplW = 128;
-  int dsplH = 64;
   int prgsW = 120;
   int prgsH = 2;
 
@@ -32,12 +41,11 @@ void SBDisplay::bicycleAnimationTask(void *pvParameter)
     {
       display.clearDisplay();
       display.drawBitmap(32, -10, bicycle_loading_bitmap[i], 64, 64, 1); // this displays each frame hex value
-      drawProgressbar(4, (dsplH - 12) - prgsH - 8, prgsW, prgsH, loadingProgress * 100);
-      display.setCursor(4, dsplH - 12);
+      drawProgressbar(4, (SCREEN_HEIGHT - 12) - prgsH - 8, prgsW, prgsH, loadingProgress * 100);
+      display.setCursor(4, SCREEN_HEIGHT - 12);
       display.setTextSize(1);
       display.setTextColor(WHITE, BLACK);
       display.println(loadingMessage);
-      // drawBattery(0, 0, 16, 4);
       display.display();
       vTaskDelay(pdMS_TO_TICKS(100));
 
@@ -51,11 +59,23 @@ void SBDisplay::bicycleAnimationTask(void *pvParameter)
 
 void SBDisplay::begin()
 {
-  display.begin(SSD1306_SWITCHCAPVCC, 0x3D);
+  // display.begin() only fails if the frame buffer can't be allocated, it
+  // does not check whether a display is connected. Probe the I2C address too.
+  bool initialized = display.begin(SSD1306_SWITCHCAPVCC, 0x3D);
+  Wire.beginTransmission(0x3D);
+  displayFound = initialized && Wire.endTransmission() == 0;
+  if (!displayFound) {
+    Serial.println(F("could not find a valid SSD1306 display, check wiring!"));
+  }
   display.setRotation(2);
   display.display();
   delay(100);
   display.clearDisplay();
+}
+
+bool SBDisplay::isPresent()
+{
+  return displayFound;
 }
 
 void SBDisplay::drawProgressbar(int x, int y, int width, int height, int progress)
@@ -69,15 +89,29 @@ void SBDisplay::drawProgressbar(int x, int y, int width, int height, int progres
 
 void SBDisplay::drawBattery(int x, int y, int width, int height)
 {
+  if (!BatterySensor::isPresent())
+  {
+    display.setCursor(x + (width / 2) - 2, y);
+    display.setTextSize(1);
+    display.setTextColor(WHITE, BLACK);
+    display.setTextWrap(false);
+    display.println("?");
+    display.setTextWrap(true);
+    display.setCursor(0, 0);
+    return;
+  }
+
   batteryCharge = BatterySensor::getBatteryCharge();
   drawProgressbar(x, y, width, height, batteryCharge);
   display.fillRect(x + width, y + 2, 2, height, WHITE);
   if (BatterySensor::getBatteryChargeRate() > 0)
   {
-    display.setCursor(x + width + 4, y + 1);
+    display.setCursor(x - 6, y);
     display.setTextSize(1);
     display.setTextColor(WHITE, BLACK);
+    display.setTextWrap(false);
     display.println("+");
+    display.setTextWrap(true);
     display.setCursor(0, 0);
   }
 }
@@ -91,6 +125,39 @@ void SBDisplay::showLoading(String msg, float val)
   }
   loadingMessage = msg;
   loadingProgress = val;
+}
+
+void SBDisplay::showLoadingError(String msg, String subMsg)
+{
+  if (isBicycleAnimationShowing)
+  {
+    isBicycleAnimationShowing = false;
+  }
+
+  display.clearDisplay();
+  display.display();
+  delay(10);  // Brief delay to ensure display is cleared
+  display.clearDisplay();
+
+  // Draw warning symbol centered at the top
+  int symbolX = (SCREEN_WIDTH - 32) / 2;  // Center horizontally (32 is symbol width)
+  int symbolY = 2;  // Position from top
+  display.drawBitmap(symbolX, symbolY, warning_symbol, 32, 32, WHITE);
+
+  // Error message below the triangle
+  display.setTextSize(1);
+  display.setTextColor(WHITE);
+  display.setCursor(4, SCREEN_HEIGHT - 24);
+  display.println(msg);
+
+  // Optional subtitle below the error message
+  if (subMsg.length() > 0)
+  {
+    display.setCursor(4, SCREEN_HEIGHT - 12);
+    display.println(subMsg);
+  }
+
+  display.display();
 }
 
 void SBDisplay::showSystemStatus()
@@ -138,15 +205,73 @@ void SBDisplay::showConnectionScreen()
 
   display.clearDisplay();
   display.setTextSize(1);
-  
-  display.setCursor(4, 22);
+
+
+  if (BLEModule::isConnected())
+  {
+    display.drawBitmap(SCREEN_WIDTH - 15, 10, bluetooth_icon_bitmap, 8, 11, SSD1306_WHITE);
+  }
+
+  display.setCursor(0, 0);
   display.println("senseBox:bike");
   
-  display.setCursor(4, 34);
+  display.setCursor(0, 12);
   display.println(bleIdBrackets);
-  
-  drawBattery(0, 0, 16, 4);
+
+  const char *missingModules[] = {
+      BLEModule::isPresent() ? nullptr : "no Bluetooth",
+      BatterySensor::isPresent() ? nullptr : "no Battery Sensor",
+      TempHumiditySensor::isPresent() ? nullptr : "no Temp/Hum. Sensor",
+      DustSensor::isPresent() ? nullptr : "no Dust Sensor",
+      DistanceSensor::isPresent() ? nullptr : "no Dist. Sensor",
+      AccelerationSensor::isPresent() ? nullptr : "no Acc. Sensor"};
+  const int numModules = sizeof(missingModules) / sizeof(missingModules[0]);
+
+  // One row per missing module
+  const char *rows[numModules];
+  int rowCount = 0;
+  for (const char *missingModule : missingModules)
+  {
+    if (missingModule != nullptr)
+    {
+      rows[rowCount++] = missingModule;
+    }
+  }
+
+  missingRowCount = rowCount;
+  int maxOffset = rowCount > MISSING_VISIBLE_ROWS ? rowCount - MISSING_VISIBLE_ROWS : 0;
+  if (missingScrollOffset > maxOffset)
+  {
+    missingScrollOffset = 0;
+  }
+
+  const int lineHeight = 8;
+  for (int i = 0; i < MISSING_VISIBLE_ROWS && missingScrollOffset + i < rowCount; i++)
+  {
+    display.setCursor(0, 40 + i * lineHeight);
+    display.println(rows[missingScrollOffset + i]);
+  }
+
+  drawBattery(SCREEN_WIDTH - 20, 0, 16, 4);
   display.display();
+}
+
+void SBDisplay::updateScroll()
+{
+  // Nothing to scroll if the missing list fits into the visible rows
+  if (missingRowCount <= MISSING_VISIBLE_ROWS)
+  {
+    return;
+  }
+  unsigned long now = millis();
+  if (now - lastScrollMillis < SCROLL_INTERVAL_MS)
+  {
+    return;
+  }
+  lastScrollMillis = now;
+  // Move down one row at a time, start over at the top after the last row
+  missingScrollOffset = (missingScrollOffset + 1) % (missingRowCount - MISSING_VISIBLE_ROWS + 1);
+  showConnectionScreen();
 }
 
 void SBDisplay::drawQrCode(const char *qrStr, const char *lines[])
